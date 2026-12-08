@@ -241,7 +241,7 @@ produce zero findings, and the CLI end-to-end tests enforce that.
 ## Authorship
 
 Developed with AI assistance for implementation, tests, documentation and review.
-Anish Pentyala sets project direction; this does not imply he personally wrote,
+zq9hlt0 sets project direction; this does not imply they personally wrote,
 ran or reviewed every change. All examples and fixtures are synthetic; no real
 user data is included.
 
