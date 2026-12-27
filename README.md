@@ -72,6 +72,27 @@ Both at once:
 mcptriage diagnose log.txt --config mcp.json
 ```
 
+### Logs that span restarts
+
+Clients such as Claude Desktop append every restart to the same log file, and
+request ids start over each time. mcptriage splits the capture where a new
+connection opens and diagnoses each one on its own, newest first, so an old
+failure cannot look like a current one and a restart is not mistaken for a
+reused id. `--latest-session` checks only the last connection, which answers
+"is it working now?"; without it, a problem in any session sets exit code 1.
+
+A new session starts at an `initialize` request when the current one already
+had a successful `initialize`, used the same id for `initialize`, or had
+requests but no opening. A retry with a new id after a failed `initialize`, and
+`initialize` after `server/discover`, stay in one session. Connections that
+open with `server/discover` only are not split.
+
+Limits: the split assumes one server per capture and one copy of each line.
+Two servers interleaved in one log, or a duplicated `initialize` line, are split
+into separate sessions, which can report a false unanswered `initialize`, and
+interleaved traffic no longer raises `DIRECTION_AMBIGUOUS`. Capture one server
+at a time.
+
 Exit code is 1 when any high-severity finding exists (CI-friendly), 0
 otherwise; `--exit-zero` disables that.
 
@@ -95,6 +116,8 @@ Transcript rules (input: captured JSON-RPC exchange):
 | --- | --- | --- |
 | NO_PROTOCOL_MESSAGES | high | empty capture or no recognized JSON-RPC messages |
 | STDIO_POLLUTION | high | non-JSON lines in a stdio stream |
+| INITIALIZE_UNANSWERED | high | the last initialize request never got a reply |
+| INITIALIZE_ERROR | high | the last initialize request got an error reply |
 | MISSING_TOOLS_CAPABILITY | high | initialize result lacks `tools`, client never lists |
 | TOOLS_LIST_ERROR | high | `tools/list` JSON-RPC error, per-code diagnosis |
 | TOOLS_LIST_HANG | high | `tools/list` sent, no response or unambiguous captured cancellation |

@@ -311,6 +311,36 @@ class Session:
         return False
 
 
+def split_sessions(session: Session) -> List[Session]:
+    """Split a capture where the client opened a new connection.
+
+    Client logs are appended to across restarts, so one file can hold many
+    connections that each reuse the same request ids. A new one starts at an
+    initialize request when the current one already has a successful
+    initialize, already used that initialize id, or has other requests or
+    responses but no opening at all. A retry with a new id after a failed
+    initialize, and initialize after server/discover, stay together.
+    """
+    segments: List[List[Message]] = [[]]
+    ids, opened, answered, discovered, traffic = set(), False, False, False, False
+    for m in session.messages:
+        if m.kind == _REQUEST and m.method == "initialize":
+            key = (type(m.msg_id), m.msg_id)
+            if answered or key in ids or (traffic and not opened and not discovered):
+                segments.append([])
+                ids, answered, discovered, traffic = set(), False, False, False
+            ids.add(key)
+            opened = True
+        elif m.kind == _REQUEST and m.method == "server/discover":
+            discovered = True
+        elif (m.kind == _RESPONSE and (type(m.msg_id), m.msg_id) in ids
+              and m.usable_response() and m.error() is None):
+            answered = True
+        traffic = traffic or m.kind in (_REQUEST, _RESPONSE)
+        segments[-1].append(m)
+    return [Session(messages=messages) for messages in segments]
+
+
 def parse_text(text: str) -> Session:
     session = Session()
     decoder = json.JSONDecoder(object_pairs_hook=_unique_message_object, parse_float=WireNumber, parse_constant=_reject_constant)

@@ -29,6 +29,7 @@ class Finding:
     evidence: str
     why: str
     fix: str
+    session: Optional[int] = None  # set only when a capture holds several
 
 
 def _clip(text: str, limit: int = 160) -> str:
@@ -380,6 +381,55 @@ def _looks_http(message: Message) -> bool:
     return bool(_HTTP_LINE.match(message.raw.strip()))
 
 
+# "<timestamp> [server-name] [level] ..." as written by desktop MCP clients
+_CLIENT_LOG_LINE = re.compile(r"\s*\d{4}-\d\d-\d\dT\S+ \[[^\]]*\] \[(?:info|warn|warning|error|debug)\] ")
+
+
+def _last_initialize(session: Session):
+    """The last initialize request and the first reply with its id, if any.
+
+    Only the last one counts: an earlier failure followed by a retry is not
+    how the connection ended.
+    """
+    requests = session.requests("initialize")
+    if not requests:
+        return None, None
+    request = requests[-1]
+    key = (type(request.msg_id), request.msg_id)
+    for m in session.messages[session.messages.index(request) + 1:]:
+        if m.kind == "response" and (type(m.msg_id), m.msg_id) == key:
+            return request, m
+    return request, None
+
+
+def rule_initialize_failed(session: Session, strict: bool = False) -> List[Finding]:
+    request, response = _last_initialize(session)
+    if request is None:
+        return []
+    if response is None:
+        return [Finding(
+            "INITIALIZE_UNANSWERED", HIGH,
+            "initialize was never answered",
+            _ev(request),
+            "The handshake did not finish, so no tools can be listed. The server may "
+            "have crashed or exited at startup, be blocked, or be writing its reply "
+            "somewhere else.",
+            "Run the server command by hand and read its stderr, then recapture. If "
+            "it is only slow to start (for example downloading packages), install it "
+            "ahead of time.",
+        )]
+    if response.error() is not None:
+        return [Finding(
+            "INITIALIZE_ERROR", HIGH,
+            "initialize was answered with an error",
+            _ev(response),
+            "The server rejected the handshake, so no tools can be listed.",
+            "Read the error message, and check the protocol version and capabilities "
+            "both sides support.",
+        )]
+    return []
+
+
 def rule_no_protocol_messages(session: Session, strict: bool = False) -> List[Finding]:
     if any(m.kind != "unparsed" for m in session.messages):
         return []  # invalid-ID messages have their own explicit diagnostic
@@ -407,9 +457,16 @@ def rule_stdio_pollution(session: Session, strict: bool = False) -> List[Finding
         # between two protocol messages and is not HTTP framing.
         parsed_lines = {m.line_no for m in session.parsed}
         first, last = min(parsed_lines), max(parsed_lines)
+        request, response = _last_initialize(session)
+        failed_opening = request is not None and (response is None or response.error() is not None)
         noise = [
             m for m in noise
-            if first < m.line_no < last and not _looks_http(m)
+            if (first < m.line_no < last
+                # e.g. a traceback after an initialize that failed, but not the
+                # client's own "transport closed" and "starting" lines
+                or (failed_opening and m.line_no > last
+                    and not _CLIENT_LOG_LINE.match(m.raw)))
+            and not _looks_http(m)
         ]
         if not noise:
             return []
@@ -1247,6 +1304,7 @@ ALL_RULES: List[Callable[[Session, bool], List[Finding]]] = [
     rule_unusable_params,
     rule_no_protocol_messages,
     rule_stdio_pollution,
+    rule_initialize_failed,
     rule_version_downshift,
     rule_missing_tools_capability,
     rule_tools_list_error,
@@ -1272,7 +1330,7 @@ _SEVERITY_ORDER = {HIGH: 0, MEDIUM: 1, LOW: 2}
 
 
 # Findings whose diagnosis rests partly on what the capture does NOT show.
-_ABSENCE_BASED = {"TOOLS_LIST_HANG", "MISSING_TOOLS_CAPABILITY", "PAGINATION_INCOMPLETE"}
+_ABSENCE_BASED = {"INITIALIZE_UNANSWERED", "TOOLS_LIST_HANG", "MISSING_TOOLS_CAPABILITY", "PAGINATION_INCOMPLETE"}
 _CAPTURE_FLAGS = {"CAPTURE_INCOMPLETE", "DIRECTION_AMBIGUOUS"}
 
 
@@ -1312,6 +1370,19 @@ class _DiagnosisSession(Session):
 
     def response_for(self, request: Message) -> Optional[Message]:
         return self._pairs.get(id(request))
+
+
+def diagnose_sessions(sessions: List[Session], strict_stdio: bool = False) -> List[Finding]:
+    """Diagnose each connection on its own, so one cannot explain away another."""
+    if len(sessions) == 1:
+        return diagnose(sessions[0], strict_stdio)
+    findings = []
+    # newest first: the latest connection is the one the user is looking at
+    for number, part in reversed(list(enumerate(sessions, 1))):
+        for finding in diagnose(part, strict_stdio):
+            finding.session = number
+            findings.append(finding)
+    return findings
 
 
 def diagnose(session: Session, strict_stdio: bool = False) -> List[Finding]:

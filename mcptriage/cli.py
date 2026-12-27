@@ -9,14 +9,19 @@ from typing import List, Optional
 from . import __version__
 from .configcheck import check_config_file
 from .report import render_json, render_text
-from .rules import HIGH, Finding, diagnose
-from .transcript import parse_file
+from .rules import HIGH, Finding, diagnose_sessions
+from .transcript import Session, parse_file, split_sessions
 
 
 def _exit_code(findings: List[Finding], exit_zero: bool) -> int:
     if exit_zero:
         return 0
     return 1 if any(f.severity == HIGH for f in findings) else 0
+
+
+def _opening_line(session: Session) -> int:
+    opening = session.requests("initialize") or session.messages
+    return opening[0].line_no
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="strict stdio mode: treat every non-JSON line as protocol pollution",
     )
+    diag.add_argument(
+        "--latest-session",
+        action="store_true",
+        help="analyze only the last connection in a log that spans restarts",
+    )
     diag.add_argument("--format", choices=["text", "json"], default="text")
     diag.add_argument(
         "--exit-zero",
@@ -57,6 +67,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     findings: List[Finding] = []
+    sessions = None
     if args.command == "diagnose":
         try:
             if args.logfile == "-":
@@ -76,7 +87,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             parser.error("cannot read transcript input as UTF-8; no diagnosis published")
         except OSError as exc:
             parser.error("cannot read transcript input (%s)" % type(exc).__name__)
-        findings.extend(diagnose(session, strict_stdio=args.stdio))
+        parts = split_sessions(session)
+        numbers = list(range(1, len(parts) + 1))
+        if args.latest_session:
+            parts, numbers = parts[-1:], numbers[-1:]
+        found = diagnose_sessions(parts, strict_stdio=args.stdio)
+        if numbers[-1] > 1:
+            sessions = [(number, _opening_line(part)) for number, part in zip(numbers, parts)]
+            if len(parts) == 1:
+                for finding in found:
+                    finding.session = numbers[0]
+        findings.extend(found)
         if args.config:
             try:
                 findings.extend(check_config_file(args.config))
@@ -91,9 +112,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:  # pragma: no cover - argparse enforces a command
         return 2
     if args.format == "json":
-        print(render_json(findings, source))
+        print(render_json(findings, source, sessions))
     else:
-        print(render_text(findings, source))
+        print(render_text(findings, source, sessions))
     return _exit_code(findings, args.exit_zero)
 
 
