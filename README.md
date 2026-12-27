@@ -116,8 +116,8 @@ Transcript rules (input: captured JSON-RPC exchange):
 | --- | --- | --- |
 | NO_PROTOCOL_MESSAGES | high | empty capture or no recognized JSON-RPC messages |
 | STDIO_POLLUTION | high | non-JSON lines in a stdio stream |
-| INITIALIZE_UNANSWERED | high | the last initialize request never got a reply |
-| INITIALIZE_ERROR | high | the last initialize request got an error reply |
+| INITIALIZE_UNANSWERED | high | the last initialize request never got a reply, and no later server/discover succeeded |
+| INITIALIZE_ERROR | high | the last initialize request got an error reply, and no later server/discover succeeded |
 | MISSING_TOOLS_CAPABILITY | high | initialize result lacks `tools`, client never lists |
 | TOOLS_LIST_ERROR | high | `tools/list` JSON-RPC error, per-code diagnosis |
 | TOOLS_LIST_HANG | high | `tools/list` sent, no response or unambiguous captured cancellation |

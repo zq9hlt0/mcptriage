@@ -1,6 +1,8 @@
 """Logs appended across client restarts hold several connections."""
 import json
 
+import pytest
+
 from mcptriage.cli import main
 from mcptriage.transcript import parse_text, split_sessions
 
@@ -150,3 +152,36 @@ def test_only_the_last_initialize_decides(tmp_path, capsys):
     retried = [init(0), failed, init(5), opened(5), DONE]
     status, out = run(tmp_path, capsys, client_log(retried))
     assert not {"INITIALIZE_ERROR", "INITIALIZE_UNANSWERED"} & {f["code"] for f in out["findings"]}
+
+
+def rpc(**fields):
+    return json.dumps({"jsonrpc": "2.0", **fields})
+
+
+@pytest.mark.parametrize("first_reply, discover_reply, failed", [
+    ({"error": {"code": -32601, "message": "no"}}, {"result": {}}, None),
+    (None, {"result": {}}, None),
+    ({"error": {"code": -32601, "message": "no"}},
+     {"error": {"code": -32601, "message": "no"}}, "INITIALIZE_ERROR"),
+    ({"error": {"code": -32601, "message": "no"}}, None, "INITIALIZE_ERROR"),
+    (None, None, "INITIALIZE_UNANSWERED"),
+])
+def test_later_discover_result_means_the_client_connected(
+        tmp_path, capsys, first_reply, discover_reply, failed):
+    lines = [rpc(id=1, method="initialize", params={})]
+    if first_reply:
+        lines.append(rpc(id=1, **first_reply))
+    lines.append(rpc(id=2, method="server/discover", params={}))
+    if discover_reply:
+        lines.append(rpc(id=2, **discover_reply))
+    status, out = run(tmp_path, capsys, "\n".join(lines))
+    found = {c for c in codes(out) if c.startswith("INITIALIZE_")}
+    assert found == ({failed} if failed else set())
+
+
+def test_discover_before_a_failed_initialize_does_not_hide_it(tmp_path, capsys):
+    lines = [rpc(id=1, method="server/discover", params={}), rpc(id=1, result={}),
+             rpc(id=2, method="initialize", params={}),
+             rpc(id=2, error={"code": 1, "message": "no"})]
+    status, out = run(tmp_path, capsys, "\n".join(lines))
+    assert status == 1 and "INITIALIZE_ERROR" in codes(out)

@@ -402,9 +402,21 @@ def _last_initialize(session: Session):
     return request, None
 
 
+def _discovered_after(session: Session, request) -> bool:
+    """Did a later server/discover get a result? Then the client connected anyway."""
+    pending = set()
+    for m in session.messages[session.messages.index(request) + 1:]:
+        if m.kind == "request" and m.method == "server/discover":
+            pending.add((type(m.msg_id), m.msg_id))
+        elif (m.kind == "response" and (type(m.msg_id), m.msg_id) in pending
+              and isinstance(m.result(), dict)):
+            return True
+    return False
+
+
 def rule_initialize_failed(session: Session, strict: bool = False) -> List[Finding]:
     request, response = _last_initialize(session)
-    if request is None:
+    if request is None or _discovered_after(session, request):
         return []
     if response is None:
         return [Finding(
@@ -458,7 +470,9 @@ def rule_stdio_pollution(session: Session, strict: bool = False) -> List[Finding
         parsed_lines = {m.line_no for m in session.parsed}
         first, last = min(parsed_lines), max(parsed_lines)
         request, response = _last_initialize(session)
-        failed_opening = request is not None and (response is None or response.error() is not None)
+        failed_opening = (request is not None
+                          and (response is None or response.error() is not None)
+                          and not _discovered_after(session, request))
         noise = [
             m for m in noise
             if (first < m.line_no < last
