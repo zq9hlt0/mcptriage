@@ -90,8 +90,8 @@ stay in one session. A restart that opens with `server/discover` under an
 unused id, or without either request, is not split.
 
 Limits: the split assumes one server per capture and one copy of each line.
-Two servers interleaved in one log, or a duplicated `initialize` line, are split
-into separate sessions, which can report a false unanswered `initialize`, and
+Two servers interleaved in one log, or a duplicated `initialize` or
+`server/discover` line, are split into separate sessions, which can report a false unanswered `initialize`, and
 interleaved traffic no longer raises `DIRECTION_AMBIGUOUS`. Capture one server
 at a time.
 
