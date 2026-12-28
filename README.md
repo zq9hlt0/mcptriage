@@ -81,11 +81,13 @@ failure cannot look like a current one and a restart is not mistaken for a
 reused id. `--latest-session` checks only the last connection, which answers
 "is it working now?"; without it, a problem in any session sets exit code 1.
 
-A new session starts at an `initialize` request when the current one already
-had a successful `initialize`, used the same id for `initialize`, or had
-requests but no opening. A retry with a new id after a failed `initialize`, and
-`initialize` after `server/discover`, stay in one session. Connections that
-open with `server/discover` only are not split.
+A new session starts at an `initialize` or `server/discover` request that
+reuses a request id from the current session. It also starts at an
+`initialize` request when the current session already had a successful
+`initialize`, or had requests but no opening. A retry with a new id after a
+failed `initialize`, and `initialize` after `server/discover` with a new id,
+stay in one session. A restart that opens with `server/discover` under an
+unused id, or without either request, is not split.
 
 Limits: the split assumes one server per capture and one copy of each line.
 Two servers interleaved in one log, or a duplicated `initialize` line, are split

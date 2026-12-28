@@ -185,3 +185,40 @@ def test_discover_before_a_failed_initialize_does_not_hide_it(tmp_path, capsys):
              rpc(id=2, error={"code": 1, "message": "no"})]
     status, out = run(tmp_path, capsys, "\n".join(lines))
     assert status == 1 and "INITIALIZE_ERROR" in codes(out)
+
+
+def discover(i=0, **reply):
+    lines = [rpc(id=i, method="server/discover", params={})]
+    if reply:
+        lines.append(rpc(id=i, **reply))
+    return lines
+
+
+TRACE = "Traceback (most recent call last):"
+
+
+@pytest.mark.parametrize("crashed", [
+    [rpc(id=0, method="initialize", params={}), TRACE],
+    discover() + [TRACE],
+])
+def test_discover_restart_is_split_from_a_crashed_run(tmp_path, capsys, crashed):
+    text = "\n".join(crashed + discover(result={}))
+    status, out = run(tmp_path, capsys, text)
+    assert "STDIO_POLLUTION" in codes(out, 1) and not codes(out, 2)
+    status, out = run(tmp_path, capsys, text, "--latest-session")
+    assert status == 0 and "STDIO_POLLUTION" not in codes(out)
+
+
+def test_initialize_reusing_a_discover_id_starts_a_new_session():
+    lines = discover(result={}) + [rpc(id=0, method="initialize", params={})]
+    assert len(split_sessions(parse_text("\n".join(lines)))) == 2
+
+
+@pytest.mark.parametrize("lines", [
+    discover(0, result={}) + discover(1, result={}),
+    [rpc(id=0, method="ping"), rpc(id=0, result={})] + discover(0, result={}),
+    [rpc(id=0, method="server/discover", params={}), rpc(id=0, result={}),
+     rpc(id=0, method="sampling/createMessage", params={})] + discover(1, result={}),
+])
+def test_one_connection_is_not_split_by_discover(lines):
+    assert len(split_sessions(parse_text("\n".join(lines)))) == 1

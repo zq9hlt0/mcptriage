@@ -311,29 +311,41 @@ class Session:
         return False
 
 
+# A server numbers its own requests separately, so they cannot show id reuse.
+_SERVER_REQUESTS = {"ping", "sampling/createmessage", "roots/list", "elicitation/create"}
+
+
 def split_sessions(session: Session) -> List[Session]:
     """Split a capture where the client opened a new connection.
 
     Client logs are appended to across restarts, so one file can hold many
     connections that each reuse the same request ids. A new one starts at an
-    initialize request when the current one already has a successful
-    initialize, already used that initialize id, or has other requests or
-    responses but no opening at all. A retry with a new id after a failed
-    initialize, and initialize after server/discover, stay together.
+    initialize or server/discover request that reuses an id the current one
+    already used, or at an initialize when the current one already has a
+    successful initialize, or has other requests or responses but no opening
+    at all. A retry with a new id after a failed initialize, and initialize
+    after server/discover with a new id, stay together.
     """
     segments: List[List[Message]] = [[]]
-    ids, opened, answered, discovered, traffic = set(), False, False, False, False
+    ids, init_ids, opened, answered, discovered, traffic = set(), set(), False, False, False, False
     for m in session.messages:
-        if m.kind == _REQUEST and m.method == "initialize":
+        if m.kind == _REQUEST:
             key = (type(m.msg_id), m.msg_id)
-            if answered or key in ids or (traffic and not opened and not discovered):
+            initialize = m.method == "initialize"
+            discover = m.method == "server/discover"
+            if ((initialize or discover) and key in ids) or (initialize and (
+                    answered or (traffic and not opened and not discovered))):
                 segments.append([])
-                ids, answered, discovered, traffic = set(), False, False, False
-            ids.add(key)
-            opened = True
-        elif m.kind == _REQUEST and m.method == "server/discover":
-            discovered = True
-        elif (m.kind == _RESPONSE and (type(m.msg_id), m.msg_id) in ids
+                ids, init_ids = set(), set()
+                answered, discovered, traffic = False, False, False
+            if not (isinstance(m.method, str) and m.method.lower() in _SERVER_REQUESTS):
+                ids.add(key)
+            if initialize:
+                init_ids.add(key)
+                opened = True
+            elif discover:
+                discovered = True
+        elif (m.kind == _RESPONSE and (type(m.msg_id), m.msg_id) in init_ids
               and m.usable_response() and m.error() is None):
             answered = True
         traffic = traffic or m.kind in (_REQUEST, _RESPONSE)

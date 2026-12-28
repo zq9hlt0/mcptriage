@@ -414,6 +414,14 @@ def _discovered_after(session: Session, request) -> bool:
     return False
 
 
+def _discover_only_failed(session: Session) -> bool:
+    """Opened with server/discover, and nothing after it got a result."""
+    requests = session.requests("server/discover")
+    return bool(requests) and not any(
+        m.kind == "response" and m.line_no > requests[0].line_no
+        and isinstance(m.result(), dict) for m in session.messages)
+
+
 def rule_initialize_failed(session: Session, strict: bool = False) -> List[Finding]:
     request, response = _last_initialize(session)
     if request is None or _discovered_after(session, request):
@@ -470,9 +478,11 @@ def rule_stdio_pollution(session: Session, strict: bool = False) -> List[Finding
         parsed_lines = {m.line_no for m in session.parsed}
         first, last = min(parsed_lines), max(parsed_lines)
         request, response = _last_initialize(session)
-        failed_opening = (request is not None
-                          and (response is None or response.error() is not None)
-                          and not _discovered_after(session, request))
+        if request is None:
+            failed_opening = _discover_only_failed(session)
+        else:
+            failed_opening = ((response is None or response.error() is not None)
+                              and not _discovered_after(session, request))
         noise = [
             m for m in noise
             if (first < m.line_no < last
