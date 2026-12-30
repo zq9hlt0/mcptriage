@@ -264,12 +264,9 @@ plus healthy sessions for both supported protocol revisions (2025-11-25
 handshake and 2026-07-28 per-request versioning); a healthy capture must
 produce zero findings, and the CLI end-to-end tests enforce that.
 
-## Authorship
+## Examples and fixtures
 
-Developed with AI assistance for implementation, tests, documentation and review.
-zq9hlt0 sets project direction; this does not imply they personally wrote,
-ran or reviewed every change. All examples and fixtures are synthetic; no real
-user data is included.
+All examples and fixtures are synthetic; no real user data is included.
 
 ## Sources
 
