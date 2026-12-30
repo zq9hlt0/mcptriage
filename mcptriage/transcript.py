@@ -23,6 +23,16 @@ _INVALID_ID = "invalid_id"
 
 _BRACE = re.compile(r"\{")
 
+# Direction labels written by known clients, immediately before the message.
+_SENDERS = (
+    ("client", re.compile(r"(?:\bMessage from client:|\[editor -> server\])\s*\Z")),
+    ("server", re.compile(r"(?:\bMessage from server:|\[server -> editor\])\s*\Z")),
+)
+
+
+def _sender(prefix: str) -> Optional[str]:
+    return next((side for side, label in _SENDERS if label.search(prefix)), None)
+
 
 class _NonfiniteJSONConstant(ValueError):
     """Non-JSON numeric literals cannot supply protocol evidence."""
@@ -121,6 +131,17 @@ class Message:
     method: Optional[str] = None
     msg_id: Optional[Any] = None
     extracted: bool = False  # JSON was embedded inside a larger log line
+    sender: Optional[str] = None  # "client"/"server" when every exchange is labelled
+
+    @property
+    def from_server_request(self) -> bool:
+        """A server's own request, or the client's reply to one."""
+        return self.sender == ("server" if self.kind == _REQUEST else "client")
+
+    @property
+    def key(self):
+        """Pairing identity. Each side numbers its own requests separately."""
+        return (type(self.msg_id), self.msg_id, self.from_server_request)
 
     def usable_response(self) -> bool:
         """A result or object-valued error, never both. Not full RPC validation."""
@@ -176,7 +197,7 @@ class Session:
         for m in self.messages:
             if m.kind not in (_REQUEST, _RESPONSE):
                 continue
-            key = (type(m.msg_id), m.msg_id)
+            key = m.key
             if m.kind == _REQUEST:
                 if key in pending:
                     ambiguous.add(key)
@@ -199,8 +220,8 @@ class Session:
         orphans = []
         for m in self.messages:
             if m.kind == _REQUEST:
-                seen.add(m.msg_id)
-            elif m.kind == _RESPONSE and m.msg_id not in seen:
+                seen.add((m.msg_id, m.from_server_request))
+            elif m.kind == _RESPONSE and (m.msg_id, m.from_server_request) not in seen:
                 orphans.append(m)
         return orphans
 
@@ -218,7 +239,7 @@ class Session:
         requests: Dict[Any, List[Message]] = {}
         for m in visible:
             if m.kind == _REQUEST:
-                requests.setdefault((type(m.msg_id), m.msg_id), []).append(m)
+                requests.setdefault(m.key, []).append(m)
         consumed = set()
         last_list_change_line = 0
         # Only the next cursor from an accepted page can extend this catalog.
@@ -241,7 +262,7 @@ class Session:
                 last_list_change_line = m.line_no
             if m.kind != _RESPONSE:
                 continue
-            key = (type(m.msg_id), m.msg_id)
+            key = m.key
             matches = requests.get(key, [])
             if len(matches) != 1 or matches[0].line_no >= m.line_no:
                 continue
@@ -330,7 +351,7 @@ def split_sessions(session: Session) -> List[Session]:
     ids, init_ids, opened, answered, discovered, traffic = set(), set(), False, False, False, False
     for m in session.messages:
         if m.kind == _REQUEST:
-            key = (type(m.msg_id), m.msg_id)
+            key = m.key
             initialize = m.method == "initialize"
             discover = m.method == "server/discover"
             if ((initialize or discover) and key in ids) or (initialize and (
@@ -345,7 +366,7 @@ def split_sessions(session: Session) -> List[Session]:
                 opened = True
             elif discover:
                 discovered = True
-        elif (m.kind == _RESPONSE and (type(m.msg_id), m.msg_id) in init_ids
+        elif (m.kind == _RESPONSE and m.key in init_ids
               and m.usable_response() and m.error() is None):
             answered = True
         traffic = traffic or m.kind in (_REQUEST, _RESPONSE)
@@ -368,6 +389,7 @@ def parse_text(text: str) -> Session:
             continue
         obj = None
         extracted = False
+        sender = None
         duplicate_keys = False
         nonfinite_constant = False
         try:
@@ -377,6 +399,7 @@ def parse_text(text: str) -> Session:
                 try:
                     obj, _end = decoder.raw_decode(line[match.start():])
                     extracted = True
+                    sender = _sender(line[:match.start()])
                     break
                 except json.JSONDecodeError:
                     # The first object candidate is malformed. Searching later
@@ -414,8 +437,13 @@ def parse_text(text: str) -> Session:
             session.messages.append(Message(line_no, raw_line, None, _UNPARSED))
         else:
             session.messages.append(
-                Message(line_no, raw_line, obj, kind, method, msg_id, extracted)
+                Message(line_no, raw_line, obj, kind, method, msg_id, extracted, sender)
             )
+    # A partly labelled capture cannot tell a request's side from its reply's.
+    exchanges = [m for m in session.messages if m.kind in (_REQUEST, _RESPONSE)]
+    if not all(m.sender for m in exchanges):
+        for m in session.messages:
+            m.sender = None
     return session
 
 

@@ -390,7 +390,15 @@ hang, and an earlier completed reuse does not answer a new request. Sequential
 reuse is supported when each response completes before the next request.
 
 If the same typed ID is requested again while outstanding, direction and
-ownership cannot be proven in this untagged capture. Neither overlapping request
+ownership cannot be proven in this untagged capture.
+
+A server numbers its own requests (`roots/list`, `ping`, sampling,
+elicitation) from the same small integers the client uses. When every request
+and response line carries a known direction label, `Message from client:` /
+`Message from server:` (Claude Desktop) or `[editor -> server]` /
+`[server -> editor]` (VS Code), each side's ids are paired separately and
+server requests no longer make the capture ambiguous. If any of those lines
+is unlabelled, all labels are ignored and the capture is treated as untagged. Neither overlapping request
 nor later requests with that ID receive a guessed response. Earlier completed
 pairs and other IDs are unaffected. `DIRECTION_AMBIGUOUS` keeps absence-based
 conclusions tentative. Delayed duplicate responses remain indistinguishable

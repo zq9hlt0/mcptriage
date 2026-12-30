@@ -395,9 +395,9 @@ def _last_initialize(session: Session):
     if not requests:
         return None, None
     request = requests[-1]
-    key = (type(request.msg_id), request.msg_id)
+    key = request.key
     for m in session.messages[session.messages.index(request) + 1:]:
-        if m.kind == "response" and (type(m.msg_id), m.msg_id) == key:
+        if m.kind == "response" and m.key == key:
             return request, m
     return request, None
 
@@ -407,8 +407,8 @@ def _discovered_after(session: Session, request) -> bool:
     pending = set()
     for m in session.messages[session.messages.index(request) + 1:]:
         if m.kind == "request" and m.method == "server/discover":
-            pending.add((type(m.msg_id), m.msg_id))
-        elif (m.kind == "response" and (type(m.msg_id), m.msg_id) in pending
+            pending.add(m.key)
+        elif (m.kind == "response" and m.key in pending
               and isinstance(m.result(), dict)):
             return True
     return False
@@ -660,7 +660,7 @@ def _observed_list_cancellations(session: Session) -> Dict[int, Message]:
     malformed params, an old notification or an ID reused while unanswered.
     """
     if any(isinstance(m.method, str) and m.method.lower() in _SERVER_INITIATED_METHODS
-           for m in session.requests()):
+           and m.sender is None for m in session.requests()):
         return {}  # Directionless bidirectional traffic cannot establish ownership.
     pending, ambiguous, observed = {}, set(), {}
     for m in session.messages:
@@ -668,13 +668,13 @@ def _observed_list_cancellations(session: Session) -> Dict[int, Message]:
             if m.method == "initialize":
                 pending.clear()
                 ambiguous.clear()
-            key = (type(m.msg_id), m.msg_id)
+            key = m.key
             if key in pending:
                 ambiguous.add(key)
                 observed.pop(id(pending[key]), None)
             pending[key] = m
         elif m.kind == "response":
-            key = (type(m.msg_id), m.msg_id)
+            key = m.key
             pending.pop(key, None)
         elif m.kind == "notification" and m.method == "notifications/cancelled":
             if (m.obj.get("jsonrpc") != "2.0"
@@ -696,7 +696,8 @@ def _observed_list_cancellations(session: Session) -> Dict[int, Message]:
                 ident = int(exact)
             if type(ident) not in (str, int):
                 continue
-            key = (type(ident), ident)
+            # A cancellation names a request the same side sent.
+            key = (type(ident), ident, m.sender == "server")
             owner = pending.get(key)
             if owner is None or key in ambiguous or owner.method != "tools/list":
                 continue
@@ -1150,17 +1151,18 @@ def rule_direction_ambiguous(session: Session, strict: bool = False) -> List[Fin
     server_methods = {
         m.method for m in session.requests()
         if isinstance(m.method, str) and m.method.lower() in _SERVER_INITIATED_METHODS
+        and m.sender is None
     }
     # duplicate in-flight ids: same id requested again before any response to it
     open_ids = set()
     duplicated = False
     for m in session.messages:
         if m.kind == "request":
-            if (type(m.msg_id), m.msg_id) in open_ids:
+            if m.key in open_ids:
                 duplicated = True
-            open_ids.add((type(m.msg_id), m.msg_id))
+            open_ids.add(m.key)
         elif m.kind == "response":
-            open_ids.discard((type(m.msg_id), m.msg_id))
+            open_ids.discard(m.key)
     if not server_methods and not duplicated:
         return []
     parts = []
@@ -1367,13 +1369,13 @@ class _DiagnosisSession(Session):
         # ownership. Include unrelated methods reusing those IDs and every
         # response, not just successful list replies. List-change notifications
         # and initialize attempts invalidate prior catalog/cursor evidence. The index is local to this diagnosis pass.
-        list_ids = {(type(m.msg_id), m.msg_id)
+        list_ids = {m.key
                     for m in self.messages
                     if m.kind == "request" and m.method == "tools/list"}
         catalog_messages = [
             m for m in self.messages
             if ((m.kind in ("request", "response")
-                 and (type(m.msg_id), m.msg_id) in list_ids)
+                 and m.key in list_ids)
                 or (m.kind == "notification"
                     and m.method == "notifications/tools/list_changed")
                 or (m.kind == "request" and m.method == "initialize"))]
