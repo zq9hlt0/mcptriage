@@ -30,6 +30,12 @@ _SENDERS = (
 )
 
 
+# VS Code copies a server's stderr into its output channel under this label, so
+# the line is not stdout and any JSON on it was never a protocol message.
+_VSCODE_STDERR = re.compile(
+    r"\s*(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} )?\[warning\] \[server stderr\]")
+
+
 def _sender(prefix: str) -> Optional[str]:
     return next((side for side, label in _SENDERS if label.search(prefix)), None)
 
@@ -386,6 +392,9 @@ def parse_text(text: str) -> Session:
             raw_line = raw_line[:-1]
         line = raw_line.strip()
         if not line:
+            continue
+        if _VSCODE_STDERR.match(line):
+            session.messages.append(Message(line_no, raw_line, None, _UNPARSED))
             continue
         obj = None
         extracted = False

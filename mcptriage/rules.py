@@ -385,6 +385,25 @@ def _looks_http(message: Message) -> bool:
 _CLIENT_LOG_LINE = re.compile(r"\s*\d{4}-\d\d-\d\dT\S+ \[[^\]]*\] \[(?:info|warn|warning|error|debug)\] ")
 
 
+# "<date> <time> [level] ..." is a VS Code output channel line. It counts only in
+# a capture that shows it came from VS Code, since a server may log that way too.
+_VSCODE_LINE = r"\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} \[(?:trace|debug|info|warning|error)\] "
+_VSCODE_OWN = re.compile(_VSCODE_LINE)
+_VSCODE_MARK = re.compile(
+    _VSCODE_LINE + r"(?:Connection state: |\[server stderr\]|\[editor -> server\] )")
+
+
+def _from_vscode_itself(noise: List[Message], session: Session) -> List[Message]:
+    """Drop VS Code's own lines and the stderr it copies; neither is server stdout.
+
+    "Failed to parse message:" stays: it is how VS Code reports bad stdout.
+    """
+    if not any(_VSCODE_MARK.match(m.raw) for m in session.messages):
+        return noise
+    return [m for m in noise
+            if not _VSCODE_OWN.match(m.raw) or "] Failed to parse message: " in m.raw]
+
+
 def _last_initialize(session: Session):
     """The last initialize request and the first reply with its id, if any.
 
@@ -475,6 +494,7 @@ def rule_stdio_pollution(session: Session, strict: bool = False) -> List[Finding
         # HTTP-transport logs legitimately mix request/status lines with
         # JSON-RPC bodies. In non-strict mode only flag noise that sits
         # between two protocol messages and is not HTTP framing.
+        noise = _from_vscode_itself(noise, session)
         parsed_lines = {m.line_no for m in session.parsed}
         first, last = min(parsed_lines), max(parsed_lines)
         request, response = _last_initialize(session)

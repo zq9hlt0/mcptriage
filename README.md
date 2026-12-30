@@ -405,6 +405,12 @@ conclusions tentative. Delayed duplicate responses remain indistinguishable
 from a response to a later sequential reuse; use distinct IDs or direction-tagged
 captures when that distinction matters.
 
+In a VS Code output channel, `[warning] [server stderr]` lines are the server's
+stderr. They are not stdout noise, and JSON quoted on them is not read as
+protocol traffic. VS Code's own timestamped lines are not noise either, except
+`Failed to parse message:`, which is how it reports bad stdout. `--stdio` still
+treats every non-JSON line as pollution.
+
 Malformed JSON-RPC error codes and missing/non-string `tools/call` names produce
 `UNUSABLE_ERROR_CODE` or `UNUSABLE_TOOL_NAME` instead of a crash or a guessed
 code-specific/schema explanation. Integral numeric error codes retain their
