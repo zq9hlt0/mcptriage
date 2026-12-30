@@ -137,6 +137,7 @@ Transcript rules (input: captured JSON-RPC exchange):
 | UNUSABLE_TOOLS_CATALOG | high | malformed tools/list result, tools array or entry/name shape |
 | DUPLICATE_CATALOG_PAGE_NAMES | medium | accepted continuation repeats names from earlier linked catalog pages |
 | SCHEMA_ISSUES | low | missing/invalid `inputSchema` in listed tools |
+| LOG_TRUNCATED | low | the client log cut a message short (`...[N chars truncated]...` in Claude Desktop logs), so its contents were not checked |
 | ORPHAN_RESPONSES | low | responses with ids no request claims (broken framing) |
 | INVALID_RPC_ID | high | null, boolean, fractional, array or object IDs that cannot pair safely |
 | UNUSABLE_RESPONSE | high | conflicting result/error members or a non-object error payload |
@@ -404,6 +405,12 @@ pairs and other IDs are unaffected. `DIRECTION_AMBIGUOUS` keeps absence-based
 conclusions tentative. Delayed duplicate responses remain indistinguishable
 from a response to a later sequential reuse; use distinct IDs or direction-tagged
 captures when that distinction matters.
+
+Claude Desktop writes long messages to its log with the middle replaced by
+`...[N chars truncated]...`. A labelled message cut like this is not reported as
+stdout noise or as a missing reply. A cut tool list is not used for argument or
+tool checks, even when what is left still parses, and `LOG_TRUNCATED` says
+which messages could not be checked.
 
 In a VS Code output channel, `[warning] [server stderr]` lines are the server's
 stderr. They are not stdout noise, and JSON quoted on them is not read as

@@ -20,6 +20,7 @@ _NOTIFICATION = "notification"
 _RESPONSE = "response"
 _UNPARSED = "unparsed"
 _INVALID_ID = "invalid_id"
+_TRUNCATED = "truncated"
 
 _BRACE = re.compile(r"\{")
 
@@ -34,6 +35,32 @@ _SENDERS = (
 # the line is not stdout and any JSON on it was never a protocol message.
 _VSCODE_STDERR = re.compile(
     r"\s*(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} )?\[warning\] \[server stderr\]")
+
+
+# Claude Desktop cuts the middle out of a long message in its own log.
+_CUT = re.compile(r"\.\.\.\[\d+ chars truncated\]\.\.\.")
+# What is left of a cut message still starts or ends with its envelope.
+_ID = r'(\d+|"[^"\\]*")'
+_HEAD_ID = re.compile(r'\{(?:"jsonrpc":"2\.0",)?(?:"method":"[^"\\]*",)?(?:"jsonrpc":"2\.0",)?"id":' + _ID + ",")
+_TAIL_ID = re.compile(r'"jsonrpc":"2\.0","id":' + _ID + r"\}(?: \{ metadata: undefined \})?\Z")
+_HEAD_CALL = re.compile(r'\{(?:"jsonrpc":"2\.0",(?:"id":' + _ID + r',)?)?"method":"tools/call","params":\{"name":"([^"\\]*)"')
+_HEAD_METHOD = re.compile(r'\{(?:"jsonrpc":"2\.0",(?:"id":' + _ID + r',)?)?"method":"([^"\\]*)"')
+
+
+def _cut_envelope(body: str):
+    """(method, id) still readable in a cut message; None where it is not."""
+    method = _HEAD_METHOD.match(body)
+    found = _HEAD_ID.match(body) or _TAIL_ID.search(body)
+    msg_id = None
+    if found:
+        msg_id = json.loads(found.group(1))
+    return (method.group(2) if method else None), msg_id
+
+
+def _cut_catalog(obj: Any) -> bool:
+    """A cut message that still parses can have lost whole tools or capabilities."""
+    result = obj.get("result") if isinstance(obj, dict) else None
+    return isinstance(result, dict) and ("tools" in result or "capabilities" in result)
 
 
 def _sender(prefix: str) -> Optional[str]:
@@ -138,11 +165,13 @@ class Message:
     msg_id: Optional[Any] = None
     extracted: bool = False  # JSON was embedded inside a larger log line
     sender: Optional[str] = None  # "client"/"server" when every exchange is labelled
+    cut: bool = False  # parsed, but the client's log left out part of it
 
     @property
     def from_server_request(self) -> bool:
         """A server's own request, or the client's reply to one."""
-        return self.sender == ("server" if self.kind == _REQUEST else "client")
+        asks = self.kind == _REQUEST or (self.kind == _TRUNCATED and self.method is not None)
+        return self.sender == ("server" if asks else "client")
 
     @property
     def key(self):
@@ -175,7 +204,7 @@ class Session:
 
     @property
     def parsed(self) -> List[Message]:
-        return [m for m in self.messages if m.kind not in (_UNPARSED, _INVALID_ID, "duplicate_json_key", "invalid_method", "invalid_rpc_version", "nonfinite_json_constant")]
+        return [m for m in self.messages if m.kind not in (_UNPARSED, _INVALID_ID, _TRUNCATED, "duplicate_json_key", "invalid_method", "invalid_rpc_version", "nonfinite_json_constant")]
 
     @property
     def unparsed(self) -> List[Message]:
@@ -220,12 +249,24 @@ class Session:
             return None
         return self.response_pairs().get(id(request))
 
+    def cut_messages(self) -> List[Message]:
+        """Messages too cut to read."""
+        return [m for m in self.messages if m.kind == _TRUNCATED]
+
+    def cut_reply_to(self, request: Message) -> bool:
+        """Whether a reply too cut to read may be the answer to this request."""
+        return any(
+            m.method is None and m.line_no > request.line_no
+            and m.sender in (None, "server")
+            and (m.msg_id is None or (type(m.msg_id), m.msg_id) == (type(request.msg_id), request.msg_id))
+            for m in self.cut_messages())
+
     def orphan_responses(self) -> List[Message]:
         """Responses whose id no earlier request claims."""
         seen = set()
         orphans = []
         for m in self.messages:
-            if m.kind == _REQUEST:
+            if m.kind == _REQUEST or (m.kind == _TRUNCATED and m.method is not None):
                 seen.add((m.msg_id, m.from_server_request))
             elif m.kind == _RESPONSE and (m.msg_id, m.from_server_request) not in seen:
                 orphans.append(m)
@@ -266,6 +307,14 @@ class Session:
                 ambiguous_names.clear()
                 next_page = None
                 last_list_change_line = m.line_no
+            if (m.kind == _TRUNCATED and m.method is None
+                    and any(r.method == "tools/list" for r in
+                            requests.get((type(m.msg_id), m.msg_id, False), []))):
+                # The newest listing cannot be read, so older pages are not current.
+                tools.clear()
+                catalog_names.clear()
+                ambiguous_names.clear()
+                next_page = None
             if m.kind != _RESPONSE:
                 continue
             key = m.key
@@ -432,6 +481,25 @@ def parse_text(text: str) -> Session:
             # The runtime may bound integer decoding or nesting depth. Preserve the
             # original line as unparsed instead of aborting the whole capture.
             pass
+        cut = bool(_CUT.search(line))
+        if cut and (obj is None or (extracted and _cut_catalog(obj))):
+            brace = line.find("{")
+            prefix_sender = _sender(line[:brace]) if brace >= 0 else None
+            if prefix_sender:
+                method, msg_id = _cut_envelope(line[brace:])
+                call = _HEAD_CALL.match(line[brace:])
+                if call and prefix_sender == "client" and msg_id is not None:
+                    # Only the arguments are lost. Keep the call, so an error
+                    # reply to it is still reported.
+                    session.messages.append(Message(
+                        line_no, raw_line,
+                        {"jsonrpc": "2.0", "id": msg_id, "method": method,
+                         "params": {"name": call.group(2)}},
+                        _REQUEST, method, msg_id, True, prefix_sender, True))
+                    continue
+                session.messages.append(Message(
+                    line_no, raw_line, None, _TRUNCATED, method, msg_id, True, prefix_sender))
+                continue
         if nonfinite_constant:
             session.messages.append(Message(line_no, raw_line, None, "nonfinite_json_constant"))
             continue
@@ -446,7 +514,8 @@ def parse_text(text: str) -> Session:
             session.messages.append(Message(line_no, raw_line, None, _UNPARSED))
         else:
             session.messages.append(
-                Message(line_no, raw_line, obj, kind, method, msg_id, extracted, sender)
+                Message(line_no, raw_line, obj, kind, method, msg_id, extracted, sender,
+                        cut and sender is not None)
             )
     # A partly labelled capture cannot tell a request's side from its reply's.
     exchanges = [m for m in session.messages if m.kind in (_REQUEST, _RESPONSE)]

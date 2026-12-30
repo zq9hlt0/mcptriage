@@ -445,6 +445,8 @@ def rule_initialize_failed(session: Session, strict: bool = False) -> List[Findi
     request, response = _last_initialize(session)
     if request is None or _discovered_after(session, request):
         return []
+    if response is None and session.cut_reply_to(request):
+        return []
     if response is None:
         return [Finding(
             "INITIALIZE_UNANSWERED", HIGH,
@@ -733,7 +735,7 @@ def rule_tools_list_hang(session: Session, strict: bool = False) -> List[Finding
     findings = []
     cancellations = _observed_list_cancellations(session)
     for req in session.requests("tools/list"):
-        if session.response_for(req) is not None:
+        if session.response_for(req) is not None or session.cut_reply_to(req):
             continue
         cancellation = cancellations.get(id(req))
         if cancellation is not None:
@@ -1088,7 +1090,7 @@ def rule_tool_call_problems(session: Session, strict: bool = False) -> List[Find
         if err is not None and _usable_error_code(err.get("code")) and _json_equal(err.get("code"), -32602):
             problems = []
             schema = None
-            if isinstance(args, dict):
+            if isinstance(args, dict) and not req.cut:
                 schema = session.tools_by_name(before_line=req.line_no).get(name)
             if schema:
                 problems = validate_arguments(schema, args)
@@ -1146,6 +1148,32 @@ def rule_tool_call_problems(session: Session, strict: bool = False) -> List[Find
 # Methods only a server initiates (2025-era client features). Seeing these as
 # requests proves the stream is bidirectional.
 _SERVER_INITIATED_METHODS = {"sampling/createmessage", "roots/list", "elicitation/create"}
+
+
+def rule_log_truncated(session: Session, strict: bool = False) -> List[Finding]:
+    cut = session.cut_messages()
+    if not cut:
+        return []
+    methods = {(type(r.msg_id), r.msg_id): r.method
+               for r in session.messages if r.kind == "request"}
+    named = []
+    for m in cut[:3]:
+        if m.method:
+            what = "%s message" % m.method
+        else:
+            method = methods.get((type(m.msg_id), m.msg_id)) if m.msg_id is not None else None
+            what = "%s reply" % method if method else "message"
+        named.append("line %d: %s" % (m.line_no, _clip(redact(what), 80)))
+    return [Finding(
+        "LOG_TRUNCATED", LOW,
+        "the client's log cut %d message(s) short; their contents were not checked" % len(cut),
+        "; ".join(named),
+        "The log marks the missing middle with \"chars truncated\". The message "
+        "arrived, so this is not server output noise or a missing reply, but checks "
+        "that need its contents (such as the tool list) could not run.",
+        "To check those messages, capture the exchange where it is not shortened, "
+        "for example by running the server under MCP Inspector or a logging proxy.",
+    )]
 
 
 def rule_capture_incomplete(session: Session, strict: bool = False) -> List[Finding]:
@@ -1368,6 +1396,7 @@ ALL_RULES: List[Callable[[Session, bool], List[Finding]]] = [
     rule_orphan_responses,
     rule_era_mix,
     rule_tool_call_problems,
+    rule_log_truncated,
     rule_capture_incomplete,
     rule_direction_ambiguous,
 ]
@@ -1385,6 +1414,7 @@ class _DiagnosisSession(Session):
     def __init__(self, session: Session):
         super().__init__(messages=session.messages)
         self._pairs = session.response_pairs()
+        self._cut = session.cut_messages()
         # Only traffic with an ID ever used for tools/list can change catalog
         # ownership. Include unrelated methods reusing those IDs and every
         # response, not just successful list replies. List-change notifications
@@ -1394,7 +1424,7 @@ class _DiagnosisSession(Session):
                     if m.kind == "request" and m.method == "tools/list"}
         catalog_messages = [
             m for m in self.messages
-            if ((m.kind in ("request", "response")
+            if ((m.kind in ("request", "response", "truncated")
                  and m.key in list_ids)
                 or (m.kind == "notification"
                     and m.method == "notifications/tools/list_changed")
@@ -1416,6 +1446,9 @@ class _DiagnosisSession(Session):
 
     def response_for(self, request: Message) -> Optional[Message]:
         return self._pairs.get(id(request))
+
+    def cut_messages(self) -> List[Message]:
+        return self._cut
 
 
 def diagnose_sessions(sessions: List[Session], strict_stdio: bool = False) -> List[Finding]:
