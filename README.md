@@ -150,6 +150,15 @@ unrecognized transport type, command paths that don't exist or aren't on PATH,
 path containing a `${...}` variable is not checked for existence, since the
 client fills it in.
 
+A relative command path is checked from the server's `cwd`, and a `cwd` that is
+not a folder is reported; both are skipped when `cwd` contains `${...}`. For the
+VS Code `servers` format, as VS Code does: comments and trailing commas are
+accepted, `~` is expanded in `command` and `cwd`, and without a `cwd` the server
+starts in the folder holding `.vscode`, or in your home folder for a config that
+is not in a `.vscode` folder. For `mcpServers`, a relative `cwd` is read from the
+config file's folder, and a relative command with no `cwd` from the folder you
+run mcptriage in.
+
 ## How this differs from existing tools
 
 Positioning is based on the documentation of each tool checked as of October

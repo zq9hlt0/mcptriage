@@ -45,10 +45,66 @@ def _servers_from(obj: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     return None, None
 
 
+# Strings come first, so that nothing inside one is taken for a comment.
+_JSONC_COMMENT = re.compile(
+    r'("(?:\\.|[^"\\\n])*"?)|//[^\n]*|/\*(?:[^*]|\*(?!/))*(\*/)?')
+_JSONC_COMMA = re.compile(r'("(?:\\.|[^"\\\n])*"?)|,(?=\s*[\]}])')
+
+
+def _strip_jsonc(text: str) -> str:
+    """Blank comments and trailing commas, keeping every line and column."""
+    def comment(m):
+        if m.group(1) or (m.group().startswith("/*") and not m.group(2)):
+            return m.group()  # a string, or a comment that never closes
+        return re.sub(r"[^\n]", " ", m.group())
+
+    text = _JSONC_COMMENT.sub(comment, text)
+
+    def comma(m):
+        if m.group(1):
+            return m.group()
+        at = m.start() - 1
+        while at >= 0 and text[at] in " \t\r\n":
+            at -= 1
+        # "[,]" has no value for the comma to trail
+        return "," if at < 0 or text[at] in "[{,:" else " "
+
+    return _JSONC_COMMA.sub(comma, text)
+
+
+def _in_vscode_folder(path: str) -> bool:
+    return path != "<config>" and os.path.basename(os.path.dirname(os.path.abspath(path))) == ".vscode"
+
+
+def _decode(text: str) -> Any:
+    return json.loads(text, object_pairs_hook=_unique_config_object, parse_constant=_reject_constant)
+
+
+def _load_config(text: str, path: str) -> Any:
+    """Strict JSON, except that VS Code reads its "servers" format as JSONC."""
+    try:
+        return _decode(text)
+    except json.JSONDecodeError as strict:
+        relaxed = _strip_jsonc(text)
+        if relaxed == text:
+            raise
+        vscode = _in_vscode_folder(path) or (
+            re.search(r'"servers"\s*:', relaxed) is not None and '"mcpServers"' not in relaxed)
+        try:
+            obj = _decode(relaxed)
+        except (ValueError, RecursionError):
+            if vscode:
+                raise  # the error that is left once comments are allowed
+            raise strict
+        if _servers_from(obj)[0] != "servers":
+            raise strict
+        return obj
+
+
 def check_config_text(text: str, path: str = "<config>") -> List[Finding]:
     findings: List[Finding] = []
     try:
-        obj = json.loads(text, object_pairs_hook=_unique_config_object, parse_constant=_reject_constant)
+        obj = _load_config(text, path)
     except json.JSONDecodeError as exc:
         return [Finding(
             "CFG_JSON_ERROR", HIGH,
@@ -208,7 +264,33 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
                 "declared transport to match the intended server.",
             ))
     if isinstance(command, str) and command:
-        findings.extend(_check_command(name, command, path))
+        # VS Code starts a server in the workspace folder, or the home folder for
+        # a config outside a workspace, reads a relative cwd from there, and
+        # expands "~". Other clients are not known to do either.
+        vscode = config_format == "servers"
+        default = None
+        if vscode:
+            command = os.path.expanduser(command) if command.startswith("~") else command
+            default = (os.path.dirname(base_dir) if _in_vscode_folder(path)
+                       else os.path.expanduser("~"))
+        folder = default
+        cwd = spec.get("cwd")
+        if isinstance(cwd, str) and cwd:
+            if "${" in cwd:
+                folder = _CLIENT_FILLED
+            else:
+                expanded = os.path.expanduser(cwd) if vscode and cwd.startswith("~") else cwd
+                folder = os.path.join(default or base_dir, expanded)
+                if not os.path.isdir(folder):
+                    findings.append(Finding(
+                        "CFG_CWD_MISSING", HIGH,
+                        "server '%s' cwd %r is not a folder on this machine" % (name, cwd),
+                        "%s: '%s'" % (path, name),
+                        "The client cannot start a server in a folder that does not exist.",
+                        "Create the folder or fix the path.",
+                    ))
+                    folder = _CLIENT_FILLED  # nothing to resolve the command against
+        findings.extend(_check_command(name, command, path, folder))
     for where, value in _interpolated_values(spec):
         for ref in _ENV_REF.findall(value):
             if ref not in os.environ:
@@ -260,11 +342,20 @@ def _interpolated_values(spec: Dict[str, Any]):
                 yield "%s '%s'" % (field, key), value
 
 
-def _check_command(name: str, command: str, path: str) -> List[Finding]:
+_CLIENT_FILLED = object()  # the server's folder cannot be known here
+
+
+def _check_command(name: str, command: str, path: str, folder: Any = None) -> List[Finding]:
     if "${" in command:
         return []  # filled in by the client
     if os.sep in command or "/" in command or "\\" in command:
-        if not os.path.exists(command):
+        if not os.path.isabs(command):
+            if folder is _CLIENT_FILLED:
+                return []
+            target = os.path.join(folder, command) if folder else command
+        else:
+            target = command
+        if not os.path.exists(target):
             return [Finding(
                 "CFG_COMMAND_MISSING", HIGH,
                 "server '%s' command path %r does not exist" % (name, command),
