@@ -155,9 +155,9 @@ not a folder is reported; both are skipped when `cwd` contains `${...}`. For the
 VS Code `servers` format, as VS Code does: comments and trailing commas are
 accepted, `~` is expanded in `command` and `cwd`, and without a `cwd` the server
 starts in the folder holding `.vscode`, or in your home folder for a config that
-is not in a `.vscode` folder. For `mcpServers`, a relative `cwd` is read from the
-config file's folder, and a relative command with no `cwd` from the folder you
-run mcptriage in.
+is not in a `.vscode` folder. For `mcpServers`, a relative `cwd` is not checked,
+since clients differ on where it starts, and a relative command with no `cwd` is
+looked up from the folder you run mcptriage in.
 
 ## How this differs from existing tools
 

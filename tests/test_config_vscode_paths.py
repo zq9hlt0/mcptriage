@@ -63,7 +63,8 @@ def test_comments_do_not_hide_repeated_keys():
 def test_relative_command_is_found_from_cwd(tmp_path, monkeypatch, key, folder):
     base = tmp_path if key == "servers" else tmp_path / folder
     script(base / "tools")
-    path = config(tmp_path, {"command": "./run.sh", "cwd": "tools"}, key, folder)
+    cwd = "tools" if key == "servers" else str(base / "tools")
+    path = config(tmp_path, {"command": "./run.sh", "cwd": cwd}, key, folder)
     monkeypatch.chdir("/")
     assert check_config_file(path) == []
     (base / "tools" / "run.sh").unlink()
@@ -96,3 +97,9 @@ def test_home_is_the_default_outside_a_workspace_and_tilde_expands(tmp_path, mon
     for spec in ({"command": "bin/run.sh"}, {"command": "~/bin/run.sh"},
                  {"command": "./run.sh", "cwd": "~/bin"}, {"command": "./run.sh", "cwd": "bin"}):
         assert check_config_file(config(tmp_path, spec, folder="User")) == [], spec
+
+
+@pytest.mark.parametrize("cwd", ["server", "~/server"])
+def test_relative_cwd_of_other_clients_is_not_guessed(tmp_path, cwd):
+    path = config(tmp_path, {"command": "./run.sh", "cwd": cwd}, "mcpServers", ".cursor")
+    assert check_config_file(path) == []

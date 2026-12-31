@@ -276,7 +276,8 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
         folder = default
         cwd = spec.get("cwd")
         if isinstance(cwd, str) and cwd:
-            if "${" in cwd:
+            # Where another client reads a relative cwd from is not known.
+            if "${" in cwd or not (vscode or os.path.isabs(cwd)):
                 folder = _CLIENT_FILLED
             else:
                 expanded = os.path.expanduser(cwd) if vscode and cwd.startswith("~") else cwd
