@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import List, Optional
 
@@ -111,12 +112,27 @@ def main(argv: Optional[List[str]] = None) -> int:
             parser.error("cannot read config input (%s)" % type(exc).__name__)
     else:  # pragma: no cover - argparse enforces a command
         return 2
-    if args.format == "json":
-        print(render_json(findings, source, sessions))
-    else:
-        print(render_text(findings, source, sessions))
+    render = render_json if args.format == "json" else render_text
+    try:
+        print(render(findings, source, sessions), flush=True)
+    except OSError:
+        # A full disk or closed pipe: the report is incomplete, so this is not
+        # a verdict either way.
+        print("mcptriage: error: cannot write the report", file=sys.stderr)
+        return 2
     return _exit_code(findings, args.exit_zero)
 
 
+def entrypoint() -> int:
+    code = main()
+    try:
+        sys.stdout.flush()
+    except OSError:
+        # Stop the interpreter's shutdown flush from replacing exit 2 with 120.
+        with open(os.devnull, "w") as fallback:
+            os.dup2(fallback.fileno(), sys.stdout.fileno())
+    return code
+
+
 if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+    sys.exit(entrypoint())

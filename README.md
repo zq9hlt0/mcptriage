@@ -145,7 +145,10 @@ Transcript rules (input: captured JSON-RPC exchange):
 Config rules (input: client config file): invalid JSON with position, missing
 or empty servers map, entries with neither/both of `command` and `url`,
 unrecognized transport type, command paths that don't exist or aren't on PATH,
-`${env:VAR}` references that aren't set, and missing `envFile` paths.
+`${env:VAR}` references that aren't set (in `command`, `args`, `url`, `env`,
+`headers` and `envFile`), and missing `envFile` paths. A command or `envFile`
+path containing a `${...}` variable is not checked for existence, since the
+client fills it in.
 
 ## How this differs from existing tools
 
@@ -245,6 +248,8 @@ claim about everything that exists.
   validator does not understand.
 - Config checks cover the common cross-client cases. Deep client-specific
   quirks belong to dedicated client checkers.
+
+A report that cannot be written (full disk, closed pipe) also exits 2.
 
 Unreadable transcript or config inputs exit with a concise stderr error and status
 2, without publishing a partial report or echoing the raw OS error/path.

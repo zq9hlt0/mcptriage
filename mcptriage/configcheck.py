@@ -209,25 +209,24 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
             ))
     if isinstance(command, str) and command:
         findings.extend(_check_command(name, command, path))
-    env = spec.get("env")
-    if isinstance(env, dict):
-        for env_key, env_val in env.items():
-            if isinstance(env_val, str):
-                for ref in _ENV_REF.findall(env_val):
-                    if ref not in os.environ:
-                        findings.append(Finding(
-                            "CFG_ENV_UNSET", MEDIUM,
-                            "server '%s' env '%s' references ${env:%s}, which is not set"
-                            % (name, env_key, ref),
-                            "%s: '%s'" % (path, name),
-                            "Clients interpolate ${env:VAR} from their own environment; "
-                            "a GUI app launched from a desktop icon often has a smaller "
-                            "environment than a terminal, so the variable resolves empty.",
-                            "Set the variable for the client app's environment, or "
-                            "inline the value (watch secrets) in the config.",
-                        ))
+    for where, value in _interpolated_values(spec):
+        for ref in _ENV_REF.findall(value):
+            if ref not in os.environ:
+                findings.append(Finding(
+                    "CFG_ENV_UNSET", MEDIUM,
+                    "server '%s' %s references ${env:%s}, which is not set"
+                    % (name, where, ref),
+                    "%s: '%s'" % (path, name),
+                    "Clients interpolate ${env:VAR} from their own environment; "
+                    "a GUI app launched from a desktop icon often has a smaller "
+                    "environment than a terminal, so the variable resolves empty.",
+                    "Set the variable for the client app's environment, or "
+                    "inline the value (watch secrets) in the config.",
+                ))
     env_file = spec.get("envFile")
-    if isinstance(env_file, str):
+    # "${workspaceFolder}" and friends are filled in by the client, so the path
+    # cannot be checked from here.
+    if isinstance(env_file, str) and "${" not in env_file:
         candidate = env_file
         if not os.path.isabs(candidate):
             candidate = os.path.join(base_dir, candidate)
@@ -244,7 +243,26 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
     return findings
 
 
+def _interpolated_values(spec: Dict[str, Any]):
+    """(where, text) for each string a client may expand. The text itself is
+    never reported, since it can hold credentials."""
+    for field in ("command", "url", "envFile"):
+        if isinstance(spec.get(field), str):
+            yield field, spec[field]
+    args = spec.get("args")
+    for index, value in enumerate(args if isinstance(args, list) else []):
+        if isinstance(value, str):
+            yield "args[%d]" % index, value
+    for field in ("env", "headers"):
+        values = spec.get(field)
+        for key, value in (values.items() if isinstance(values, dict) else []):
+            if isinstance(value, str):
+                yield "%s '%s'" % (field, key), value
+
+
 def _check_command(name: str, command: str, path: str) -> List[Finding]:
+    if "${" in command:
+        return []  # filled in by the client
     if os.sep in command or "/" in command or "\\" in command:
         if not os.path.exists(command):
             return [Finding(

@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.scripts]
-mcptriage = "mcptriage.cli:main"
+mcptriage = "mcptriage.cli:entrypoint"
 
 [tool.setuptools]
 packages = ["mcptriage"]
