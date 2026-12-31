@@ -20,9 +20,10 @@ def test_unset_variable_is_found_in_every_expanded_field(monkeypatch):
     found = findings({
         "command": "python", "args": ["-m", "x", "--key=" + ref],
         "env": {"K": ref}, "headers": {"Authorization": "Bearer " + ref},
+        "cwd": ref + "/work",
     })
     where = sorted(f.title.split(" references ")[0] for f in found)
-    assert where == ["server 's' args[2]", "server 's' env 'K'",
+    assert where == ["server 's' args[2]", "server 's' cwd", "server 's' env 'K'",
                      "server 's' headers 'Authorization'"]
     assert [f.code for f in findings({"url": "https://h/" + ref})] == ["CFG_ENV_UNSET"]
 

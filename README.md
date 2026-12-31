@@ -145,8 +145,8 @@ Transcript rules (input: captured JSON-RPC exchange):
 Config rules (input: client config file): invalid JSON with position, missing
 or empty servers map, entries with neither/both of `command` and `url`,
 unrecognized transport type, command paths that don't exist or aren't on PATH,
-`${env:VAR}` references that aren't set (in `command`, `args`, `url`, `env`,
-`headers` and `envFile`), and missing `envFile` paths. A command or `envFile`
+`${env:VAR}` references that aren't set (in `command`, `args`, `cwd`, `url`,
+`env`, `headers` and `envFile`), and missing `envFile` paths. A command or `envFile`
 path containing a `${...}` variable is not checked for existence, since the
 client fills it in.
 

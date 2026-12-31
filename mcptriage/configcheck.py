@@ -246,7 +246,7 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
 def _interpolated_values(spec: Dict[str, Any]):
     """(where, text) for each string a client may expand. The text itself is
     never reported, since it can hold credentials."""
-    for field in ("command", "url", "envFile"):
+    for field in ("command", "url", "cwd", "envFile"):
         if isinstance(spec.get(field), str):
             yield field, spec[field]
     args = spec.get("args")
