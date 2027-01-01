@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check-config` reports unset `${VAR}` references with no `:-default` in `.mcp.json` and `.claude.json`, the form Claude Code expands. It reported no problems before.
+
 ## 0.2.0
 
 Changes since December 26, 2026.

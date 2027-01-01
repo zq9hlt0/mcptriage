@@ -20,6 +20,11 @@ from .rules import Finding, HIGH, LOW, MEDIUM
 from .transcript import _NonfiniteJSONConstant, _reject_constant
 
 _ENV_REF = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+# Claude Code's own form. "${VAR:-default}" does not match: it always has a value.
+_PLAIN_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# The files Claude Code reads servers from. Claude Desktop does not expand "${VAR}",
+# and other clients keep their configs under other names.
+_CLAUDE_CODE_FILES = (".mcp.json", ".claude.json")
 
 
 class _DuplicateConfigKey(ValueError):
@@ -306,6 +311,8 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
                     "Set the variable for the client app's environment, or "
                     "inline the value (watch secrets) in the config.",
                 ))
+    if config_format == "mcpServers" and os.path.basename(path) in _CLAUDE_CODE_FILES:
+        findings.extend(_check_plain_refs(name, spec, path, base_dir))
     env_file = spec.get("envFile")
     # "${workspaceFolder}" and friends are filled in by the client, so the path
     # cannot be checked from here.
@@ -322,6 +329,30 @@ def _check_server(name: str, spec: Dict[str, Any], path: str, base_dir: str,
                 "failures then appear inside the server, far from the cause.",
                 "Create the file or fix the path (relative paths resolve against the "
                 "config file's folder).",
+            ))
+    return findings
+
+
+def _check_plain_refs(name: str, spec: Dict[str, Any], path: str, base_dir: str) -> List[Finding]:
+    """Unset "${VAR}" references that Claude Code would leave as written."""
+    filled = {"CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA"}  # set for plugin configs
+    if os.path.isdir(os.path.join(base_dir, ".claude-plugin")):
+        filled.add("CLAUDE_PROJECT_DIR")  # substituted in a plugin, not in a project
+    findings = []
+    for where, value in _interpolated_values(spec):
+        if where in ("cwd", "envFile"):
+            continue  # Claude Code does not document expansion there
+        for ref in dict.fromkeys(_PLAIN_REF.findall(value)):
+            if ref in filled or ref in os.environ:
+                continue
+            findings.append(Finding(
+                "CFG_ENV_UNSET", MEDIUM,
+                "server '%s' %s references ${%s}, which is not set" % (name, where, ref),
+                "%s: '%s'" % (path, name),
+                "Claude Code warns and still loads the server with the ${VAR} text "
+                "unexpanded (some credential variables in a url or header read as "
+                "empty instead). This check uses the environment mcptriage runs in.",
+                "Set the variable where Claude Code starts, or write ${VAR:-default}.",
             ))
     return findings
 

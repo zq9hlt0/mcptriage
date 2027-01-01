@@ -146,7 +146,11 @@ Config rules (input: client config file): invalid JSON with position, missing
 or empty servers map, entries with neither/both of `command` and `url`,
 unrecognized transport type, command paths that don't exist or aren't on PATH,
 `${env:VAR}` references that aren't set (in `command`, `args`, `cwd`, `url`,
-`env`, `headers` and `envFile`), and missing `envFile` paths. A command or `envFile`
+`env`, `headers` and `envFile`), and missing `envFile` paths. In a file named
+`.mcp.json` or `.claude.json`, which Claude Code reads, an unset `${VAR}` with no
+`:-default` is reported too (in `command`, `args`, `env`, `url` and `headers`).
+Other file names are not checked for it: Claude Desktop does not expand `${VAR}`,
+and `.claude.json` servers stored per project are not read. A command or `envFile`
 path containing a `${...}` variable is not checked for existence, since the
 client fills it in.
 
