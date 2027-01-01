@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcptriage"
-version = "0.1.0"
+version = "0.2.0"
 description = "Diagnose MCP connection failures from captured JSON-RPC transcripts and client config files"
 readme = "README.md"
 requires-python = ">=3.9"
